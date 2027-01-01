@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie'
 import { FORBIDDEN_KEYWORDS, KEYWORD_RE, PIKA_VERSION } from '../shared/types'
 import type { ApiResponse, HealthData } from '../shared/types'
+import { asciiUrl, lowerScheme, normalizeUrl } from '../shared/url'
 
 type AppContext = { Bindings: Env }
 
@@ -241,13 +242,14 @@ api.post('/create_record', async (c) => {
   const keyed = (message: string, key: string | null, status = 200) =>
     c.json({ message, data: { shortened_key: key } }, status as 200)
 
-  let url = str(b.url)
+  const rawUrl = str(b.url)
   const keyword = str(b.custom_keyword).trim()
-  if (!url) return keyed('url is required', null, 400)
+  if (!rawUrl) return keyed('url is required', null, 400)
   // Reject spaces and control chars (\r \n \0 etc): a control char in a stored URL
   // makes the 307 Location header throw on every later visit to the short link.
-  if (/[\u0000-\u0020\u007f]/.test(url)) return keyed('URL must not contain spaces or control characters!', null, 400)
-  if (!url.startsWith('https://') && !url.startsWith('http://')) url = `https://${url}`
+  if (/[\u0000-\u0020\u007f]/.test(rawUrl)) return keyed('URL must not contain spaces or control characters!', null, 400)
+  const url = normalizeUrl(rawUrl)
+  if (url === null) return keyed('That is not a valid http(s) URL!', null, 400)
 
   const db = c.env.DB
   await cleanupExpired(db)
@@ -357,7 +359,7 @@ api.delete('/delete_record', async (c) => {
     return reply(c, 'Got one record')
   }
 
-  const input = str(b.url).replace(/^\/+/, '')
+  const input = lowerScheme(str(b.url).replace(/^\/+/, ''))
   if (!input) return reply(c, 'No matching record found.', 404)
 
   const hasProtocol = input.startsWith('https://') || input.startsWith('http://')
@@ -426,7 +428,9 @@ app.on(['GET', 'HEAD'], '*', async (c) => {
     const row = await c.env.DB.prepare(`SELECT orig FROM urls WHERE short = ?1 AND ${NOT_EXPIRED}`)
       .bind(match[1])
       .first<{ orig: string }>()
-    if (row !== null) return c.redirect(row.orig, 307)
+    // Hono's redirect() runs encodeURI over non-Latin-1 URLs, which would encode an existing
+    // %20 again; the parsed URL is already ASCII. (Rows from before validation may not parse.)
+    if (row !== null) return c.redirect(asciiUrl(row.orig) ?? row.orig, 307)
   }
   return c.env.ASSETS.fetch(c.req.raw)
 })

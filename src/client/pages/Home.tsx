@@ -6,6 +6,7 @@ import { useToast } from '../components/Toast';
 import ExpirySelector from '../components/ExpirySelector';
 import { createRecord } from '../api';
 import type { ExpiresIn } from '../../shared/types';
+import { normalizeUrl } from '../../shared/url';
 
 interface Result {
   shortenedUrl: string | null;
@@ -77,7 +78,7 @@ export default function Home() {
         return;
       }
       const shortened = `${location.origin}/${res.data.data.shortened_key}`;
-      const origForDisplay = /^https?:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+      const origForDisplay = normalizeUrl(trimmed) ?? trimmed;
       setResult({ shortenedUrl: shortened, originalUrl: origForDisplay, isOriginalQR: false, isRandom: randomString });
       setUrl('');
       setKeyword('');
@@ -103,7 +104,11 @@ export default function Home() {
       toast.error('URL must not contain spaces');
       return;
     }
-    const origUrl = /^https?:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const origUrl = normalizeUrl(trimmed);
+    if (!origUrl) {
+      toast.error('That is not a valid http(s) URL');
+      return;
+    }
     setResult({ shortenedUrl: null, originalUrl: origUrl, isOriginalQR: true, isRandom: false });
     setUrl('');
     toast.success('QR code generated!');
