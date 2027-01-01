@@ -7,6 +7,7 @@ import ExpirySelector from '../components/ExpirySelector';
 import { useApi, useBackend } from '../backend';
 import { hostOf } from '../origin';
 import type { ExpiresIn } from '../../../src/shared/types';
+import { QR_MAX_CHARS, asciiUrl, normalizeUrl } from '../../../src/shared/url';
 import qrIconUrl from '../assets/icon-QR.png';
 
 interface Result {
@@ -66,7 +67,7 @@ export default function Home() {
       qrInstance.current = new QRCodeStyling({
         width: 400,
         height: 400,
-        data: qrData,
+        data: asciiUrl(qrData) ?? qrData, // the library garbles non-ASCII characters
         type: 'canvas',
         image: qrIconUrl,
         dotsOptions: { color: dotColor, type: 'rounded' },
@@ -76,10 +77,15 @@ export default function Home() {
 
       qrRef.current.innerHTML = '';
       qrInstance.current.append(qrRef.current);
-    })();
+    })().catch((err) => {
+      if (cancelled) return;
+      qrRef.current?.replaceChildren(); // don't leave the previous link's QR beside this one
+      toast.error("Couldn't draw the QR code");
+      console.error(err);
+    });
 
     return () => { cancelled = true; };
-  }, [result, dark]);
+  }, [result, dark, toast]);
 
   // Chrome caps a popup at 800×600, too short for the form and a QR stacked.
   // Widen it instead and put the result beside the form (see .wide in popup.css);
@@ -110,7 +116,7 @@ export default function Home() {
         return;
       }
       const shortened = `${backend}/${res.data.data.shortened_key}`;
-      const origForDisplay = /^https?:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+      const origForDisplay = normalizeUrl(trimmed) ?? trimmed;
       setResult({ shortenedUrl: shortened, originalUrl: origForDisplay, isOriginalQR: false, isRandom: randomString });
       setUrl('');
       setKeyword('');
@@ -136,7 +142,15 @@ export default function Home() {
       toast.error('URL must not contain spaces');
       return;
     }
-    const origUrl = /^https?:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const origUrl = normalizeUrl(trimmed);
+    if (!origUrl) {
+      toast.error('That is not a valid http(s) URL');
+      return;
+    }
+    if ((asciiUrl(origUrl) ?? origUrl).length > QR_MAX_CHARS) {
+      toast.error('This URL is too long for a QR code');
+      return;
+    }
     setResult({ shortenedUrl: null, originalUrl: origUrl, isOriginalQR: true, isRandom: false });
     setUrl('');
     toast.success('QR code generated!');

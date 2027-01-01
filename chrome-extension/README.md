@@ -10,8 +10,8 @@ logout). The differences:
 - **The URL field starts with the current tab's URL** (through `activeTab`), selected so a paste replaces it.
 - **Right-click quick copy, no popup needed.** On a page, Pika ▸ **Copy short link** / **Copy original URL**.
   On a link, **Copy link as Pika short link**. Short links use the popup's defaults (dictionary word,
-  7 days), and the server returns the existing link for a URL it already shortened. A toast in the page
-  confirms the copy, or the toolbar badge does on pages extensions can't script.
+  7 days), and a URL that was already shortened keeps its word, extended if it would expire sooner. A
+  toast in the page confirms the copy, or the toolbar badge does on pages extensions can't script.
 - **Layout fits a 400px popup.** The theme toggle and admin link move to header icons, the admin table
   becomes a stacked list, and "Purge All" confirms inline because `window.confirm` is unreliable in popups.
 

@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie'
 import { FORBIDDEN_KEYWORDS, KEYWORD_RE, PIKA_VERSION } from '../shared/types'
 import type { ApiResponse, HealthData } from '../shared/types'
+import { asciiUrl, lowerScheme, normalizeUrl } from '../shared/url'
 
 type AppContext = { Bindings: Env }
 
@@ -15,7 +16,10 @@ const DEFAULT_MINUTES = 10080 // 7d
 const MAX_MINUTES = 100 * 365 * 24 * 60 // ~100 years; larger values overflow the Date or sort below "now"
 // Client-side routes that are valid [A-Za-z0-9]+ path segments; skip the D1
 // lookup for them (they are forbidden as keywords, so they can never match).
+// Compare in lower case: React Router ignores case, so /Login is the login page too.
 const SPA_ROUTES = new Set(['admin', 'login', 'logout'])
+// The same check in SQL: older links and customised dictionaries may contain a "Login".
+const resolves = (column: string) => `lower(${column}) NOT IN (${[...SPA_ROUTES].map((route) => `'${route}'`).join(', ')})`
 
 // ── crypto helpers ──────────────────────────────────────────────────────────
 
@@ -109,6 +113,17 @@ function hasBearer(c: Ctx): boolean {
 // Session OR static bearer token, same as the old backend.
 const isAuthed = async (c: Ctx) => hasBearer(c) || (await hasSession(c))
 
+// Who a login attempt counts against. An IPv6 client usually holds a whole /64 and can
+// switch address on every attempt, so IPv6 is counted per /64 (the first four groups).
+function loginLimitKey(ip: string): string {
+  if (!ip.includes(':')) return ip
+  const [head, tail = ''] = ip.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const zeros = Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0')
+  return [...left, ...zeros, ...right].slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':')
+}
+
 // ── time / expiry ───────────────────────────────────────────────────────────
 
 const fmtUTC = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ')
@@ -146,7 +161,11 @@ const randomKey = (len: number): string =>
   [...crypto.getRandomValues(new Uint8Array(len))].map((b) => ALNUM[b % ALNUM.length]).join('')
 
 const reply = (c: Ctx, message: string, status = 200) => c.json({ message, data: null }, status as 200)
-const body = (c: Ctx) => c.req.json().catch(() => ({}) as Record<string, unknown>)
+// Anything but a JSON object counts as an empty one (`null` parses, but has no fields to read).
+const body = async (c: Ctx): Promise<Record<string, unknown>> => {
+  const parsed: unknown = await c.req.json().catch(() => null)
+  return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+}
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
 // Unauthenticated identity probe for clients that point at a user-chosen server
@@ -176,7 +195,7 @@ api.post('/login', async (c) => {
   // Brute-force guard (see LOGIN_LIMITER in wrangler.jsonc). Cloudflare always sets
   // CF-Connecting-IP in production; the fallback only matters in local tooling.
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown'
-  if (!(await c.env.LOGIN_LIMITER.limit({ key: `login:${ip}` })).success) {
+  if (!(await c.env.LOGIN_LIMITER.limit({ key: `login:${loginLimitKey(ip)}` })).success) {
     c.header('Retry-After', String(LOGIN_RETRY_AFTER))
     return reply(c, 'Too many login attempts. Try again in a minute.', 429)
   }
@@ -227,13 +246,14 @@ api.post('/create_record', async (c) => {
   const keyed = (message: string, key: string | null, status = 200) =>
     c.json({ message, data: { shortened_key: key } }, status as 200)
 
-  let url = str(b.url)
+  const rawUrl = str(b.url)
   const keyword = str(b.custom_keyword).trim()
-  if (!url) return keyed('url is required', null, 400)
+  if (!rawUrl) return keyed('url is required', null, 400)
   // Reject spaces and control chars (\r \n \0 etc): a control char in a stored URL
   // makes the 307 Location header throw on every later visit to the short link.
-  if (/[\u0000-\u0020\u007f]/.test(url)) return keyed('URL must not contain spaces or control characters!', null, 400)
-  if (!url.startsWith('https://') && !url.startsWith('http://')) url = `https://${url}`
+  if (/[\u0000-\u0020\u007f]/.test(rawUrl)) return keyed('URL must not contain spaces or control characters!', null, 400)
+  const url = normalizeUrl(rawUrl)
+  if (url === null) return keyed('That is not a valid http(s) URL!', null, 400)
 
   const db = c.env.DB
   await cleanupExpired(db)
@@ -267,7 +287,7 @@ api.post('/create_record', async (c) => {
   }
 
   if (keyword !== '') {
-    if (FORBIDDEN_KEYWORDS.has(keyword) || !KEYWORD_RE.test(keyword)) return keyed('Keyword is illegal!', null, 400)
+    if (FORBIDDEN_KEYWORDS.has(keyword.toLowerCase()) || !KEYWORD_RE.test(keyword)) return keyed('Keyword is illegal!', null, 400)
     const existing = await db.prepare(`SELECT orig FROM urls WHERE short = ?1 AND ${NOT_EXPIRED}`)
       .bind(keyword)
       .first<{ orig: string }>()
@@ -289,14 +309,33 @@ api.post('/create_record', async (c) => {
     return keyed('Custom record created!', keyword)
   }
 
-  // Random path: dedup by exact original URL first.
-  const dup = await db.prepare(`SELECT short FROM urls WHERE orig = ?1 AND ${NOT_EXPIRED}`)
-    .bind(url)
+  // Random path: a URL keeps its dictionary word. Everyone who shortens it shares that link, so
+  // extend it if it would expire sooner than asked. SQLite's max() is NULL if either side is,
+  // and NULL means "never", so this can't shorten it.
+  const word = await db
+    .prepare(
+      `UPDATE urls SET expires_at = max(expires_at, ?2) WHERE rowid = (
+        SELECT rowid FROM urls WHERE orig = ?1 AND ${resolves('short')} AND ${NOT_EXPIRED}
+          AND short IN (SELECT word FROM dict) ORDER BY expires_at IS NULL DESC, expires_at DESC LIMIT 1
+      ) RETURNING short`,
+    )
+    .bind(url, expiresAt)
     .first<{ short: string }>()
+  // Any other key (a custom keyword, a random string) is its maker's own and keeps its expiry, so
+  // reuse one only if it covers the time asked for, give or take 10%: a keyword made moments ago
+  // should count. For "never" ?2 is NULL, which only a link without expiry meets.
+  const dup = word ?? (await db
+    .prepare(
+      `SELECT short FROM urls WHERE orig = ?1 AND ${resolves('short')} AND (
+        expires_at IS NULL OR julianday(expires_at) - julianday('now') >= 0.9 * (julianday(?2) - julianday('now'))
+      ) ORDER BY expires_at IS NULL, expires_at LIMIT 1`,
+    )
+    .bind(url, expiresAt)
+    .first<{ short: string }>())
   if (dup !== null) return keyed('Existing record found!', dup.short)
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const pick = await db.prepare('SELECT word FROM dict WHERE used = 0 ORDER BY RANDOM() LIMIT 1').first<{ word: string }>()
+    const pick = await db.prepare(`SELECT word FROM dict WHERE used = 0 AND ${resolves('word')} ORDER BY RANDOM() LIMIT 1`).first<{ word: string }>()
     if (pick === null) return keyed('No available words left in the dictionary!', null, 503)
     try {
       // The UNIQUE constraint on urls.short is the concurrency guard: if another
@@ -343,7 +382,7 @@ api.delete('/delete_record', async (c) => {
     return reply(c, 'Got one record')
   }
 
-  const input = str(b.url).replace(/^\/+/, '')
+  const input = lowerScheme(str(b.url).replace(/^\/+/, ''))
   if (!input) return reply(c, 'No matching record found.', 404)
 
   const hasProtocol = input.startsWith('https://') || input.startsWith('http://')
@@ -408,11 +447,13 @@ app.all('/api/*', (c) => c.json({ message: 'Not found', data: null }, 404))
 // permanent redirect would go stale.
 app.on(['GET', 'HEAD'], '*', async (c) => {
   const match = new URL(c.req.url).pathname.match(/^\/([A-Za-z0-9]+)$/)
-  if (match && !SPA_ROUTES.has(match[1])) {
+  if (match && !SPA_ROUTES.has(match[1].toLowerCase())) {
     const row = await c.env.DB.prepare(`SELECT orig FROM urls WHERE short = ?1 AND ${NOT_EXPIRED}`)
       .bind(match[1])
       .first<{ orig: string }>()
-    if (row !== null) return c.redirect(row.orig, 307)
+    // Hono's redirect() runs encodeURI over non-Latin-1 URLs, which would encode an existing
+    // %20 again; the parsed URL is already ASCII. (Rows from before validation may not parse.)
+    if (row !== null) return c.redirect(asciiUrl(row.orig) ?? row.orig, 307)
   }
   return c.env.ASSETS.fetch(c.req.raw)
 })

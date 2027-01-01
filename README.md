@@ -4,7 +4,7 @@
 
 # Pika
 
-<img src="https://img.shields.io/badge/Version-v5.2.0-green">
+<img src="https://img.shields.io/badge/Version-v5.2.1-green">
 
 A very simple URL shortener that converts URLs into easy-to-remember English words for improved usability.
 
@@ -202,7 +202,7 @@ alphanumeric key instead. How it's allocated, server-side:
   two concurrent requests can never get the same key.
 - After **10 collisions in a row** the length grows by one character and it tries again.
 - Random-string mode always mints a fresh key: shortening the same URL twice gives two different links
-  (unlike dictionary mode, which returns the existing one).
+  (unlike dictionary mode, which keeps the URL's word and extends it if it would expire sooner than you asked).
 
 The same thing over the API — `random_string: true` on `create_record`:
 
@@ -230,8 +230,8 @@ pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='' W
 
 ### Rate Limiting 🕒
 
-Admin login is rate-limited by the worker itself: **5 attempts per minute per IP**. Further attempts get
-`429 Too Many Requests` with `Retry-After: 60`. It uses Cloudflare's
+Admin login is rate-limited by the worker itself: **5 attempts per minute per IP** (per /64 for IPv6).
+Further attempts get `429 Too Many Requests` with `Retry-After: 60`. It uses Cloudflare's
 [Workers rate-limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 (`LOGIN_LIMITER` in `wrangler.jsonc`), which needs no setup. The count is approximate and kept per Cloudflare
 location, which is plenty to make guessing the password impractical.
@@ -247,7 +247,8 @@ Random keywords come from the word pool in `migrations/0002_seed_dictionary.sql`
 
 **Reserved Words:**
 Avoid using the following reserved words:
-`login`, `admin`, `logout`, `api`, `index`, `index.html`, `change_pass`. They can never be claimed as keywords.
+`login`, `admin`, `logout`, `api`, `index`, `index.html`, `change_pass`. They can never be claimed as keywords,
+in any letter case.
 
 ### Chrome Extension 🧩
 
@@ -293,6 +294,7 @@ Pika server, so self-hosters should edit `src/client/pages/Privacy.tsx` and `Ter
 - `src/server`: The Hono worker — `/api/v4`, short-link redirects, SPA asset serving.
 - `src/shared`: Types and constants shared by both.
 - `migrations`: D1 schema and dictionary seed.
+- `test`: API tests. They run in the Workers runtime with a local D1.
 - `chrome-extension`: The Chrome extension (its own Vite + React package; reuses `src/shared` and
   `src/client/style.css`). See [`chrome-extension/README.md`](chrome-extension/README.md).
 
@@ -309,13 +311,14 @@ pnpm db:migrate:local   # local D1 in .wrangler/
 pnpm dev                # Vite dev server with the worker and local D1
 ```
 
-Local secrets live in `.dev.vars` (copy `.dev.vars.example`). `pnpm check` type-checks and builds;
-`pnpm preview` serves the production build locally.
+Local secrets live in `.dev.vars` (copy `.dev.vars.example`). `pnpm check` type-checks and builds,
+`pnpm test` runs the API tests, and `pnpm preview` serves the production build locally.
 
 The Chrome extension is a separate package: run `pnpm install` and `pnpm build` inside `chrome-extension/`,
 then connect it to the URL `pnpm dev` prints. See [`chrome-extension/README.md`](chrome-extension/README.md).
 
-Every pull request runs CI (`.github/workflows/ci.yml`): `pnpm check` for the web app and for the extension.
+Every pull request runs CI (`.github/workflows/ci.yml`): `pnpm check` for the web app and for the extension,
+and `pnpm test` for the API.
 
 ### API Access for Scripts 🤖
 
@@ -329,7 +332,7 @@ changing the password invalidates all existing sessions.
 (like the Chrome extension) can confirm it's really Pika:
 
 ```json
-{"message":"ok","data":{"service":"pika","version":"5.2.0","api":"v4","configured":true}}
+{"message":"ok","data":{"service":"pika","version":"5.2.1","api":"v4","configured":true}}
 ```
 
 `configured` stays `false` until both `SECRET_KEY` and `BEARER_TOKEN` are set; unlike the rest of

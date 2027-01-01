@@ -15,18 +15,21 @@ export default function ChangePassword() {
   const api = useApi();
 
   useEffect(() => {
+    let cancelled = false; // the user may leave before this answers
     (async () => {
       try {
         const res = await api.adminCheck();
+        if (cancelled) return;
         if (!res.ok) {
           navigate('/login');
           return;
         }
         setChecking(false);
       } catch {
-        navigate('/login');
+        if (!cancelled) navigate('/login');
       }
     })();
+    return () => { cancelled = true; };
   }, [api, navigate]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
