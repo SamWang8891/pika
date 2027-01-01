@@ -230,7 +230,7 @@ pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='pbk
 
 **保留字：**
 請避免使用以下單字：
-`login`、`admin`、`logout`、`api`、`index`、`index.html`、`change_pass`。這些單字永遠無法被當作關鍵字使用。
+`login`、`admin`、`logout`、`api`、`index`、`index.html`、`change_pass`。這些單字不論大小寫，永遠無法被當作關鍵字使用。
 
 
 ### Chrome 擴充功能 🧩

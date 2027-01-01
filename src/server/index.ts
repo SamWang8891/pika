@@ -15,7 +15,10 @@ const DEFAULT_MINUTES = 10080 // 7d
 const MAX_MINUTES = 100 * 365 * 24 * 60 // ~100 years; larger values overflow the Date or sort below "now"
 // Client-side routes that are valid [A-Za-z0-9]+ path segments; skip the D1
 // lookup for them (they are forbidden as keywords, so they can never match).
+// Compare in lower case: React Router ignores case, so /Login is the login page too.
 const SPA_ROUTES = new Set(['admin', 'login', 'logout'])
+// The same check in SQL: older links and customised dictionaries may contain a "Login".
+const resolves = (column: string) => `lower(${column}) NOT IN (${[...SPA_ROUTES].map((route) => `'${route}'`).join(', ')})`
 
 // ── crypto helpers ──────────────────────────────────────────────────────────
 
@@ -267,7 +270,7 @@ api.post('/create_record', async (c) => {
   }
 
   if (keyword !== '') {
-    if (FORBIDDEN_KEYWORDS.has(keyword) || !KEYWORD_RE.test(keyword)) return keyed('Keyword is illegal!', null, 400)
+    if (FORBIDDEN_KEYWORDS.has(keyword.toLowerCase()) || !KEYWORD_RE.test(keyword)) return keyed('Keyword is illegal!', null, 400)
     const existing = await db.prepare(`SELECT orig FROM urls WHERE short = ?1 AND ${NOT_EXPIRED}`)
       .bind(keyword)
       .first<{ orig: string }>()
@@ -290,13 +293,13 @@ api.post('/create_record', async (c) => {
   }
 
   // Random path: dedup by exact original URL first.
-  const dup = await db.prepare(`SELECT short FROM urls WHERE orig = ?1 AND ${NOT_EXPIRED}`)
+  const dup = await db.prepare(`SELECT short FROM urls WHERE orig = ?1 AND ${resolves('short')} AND ${NOT_EXPIRED}`)
     .bind(url)
     .first<{ short: string }>()
   if (dup !== null) return keyed('Existing record found!', dup.short)
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const pick = await db.prepare('SELECT word FROM dict WHERE used = 0 ORDER BY RANDOM() LIMIT 1').first<{ word: string }>()
+    const pick = await db.prepare(`SELECT word FROM dict WHERE used = 0 AND ${resolves('word')} ORDER BY RANDOM() LIMIT 1`).first<{ word: string }>()
     if (pick === null) return keyed('No available words left in the dictionary!', null, 503)
     try {
       // The UNIQUE constraint on urls.short is the concurrency guard: if another
@@ -408,7 +411,7 @@ app.all('/api/*', (c) => c.json({ message: 'Not found', data: null }, 404))
 // permanent redirect would go stale.
 app.on(['GET', 'HEAD'], '*', async (c) => {
   const match = new URL(c.req.url).pathname.match(/^\/([A-Za-z0-9]+)$/)
-  if (match && !SPA_ROUTES.has(match[1])) {
+  if (match && !SPA_ROUTES.has(match[1].toLowerCase())) {
     const row = await c.env.DB.prepare(`SELECT orig FROM urls WHERE short = ?1 AND ${NOT_EXPIRED}`)
       .bind(match[1])
       .first<{ orig: string }>()

@@ -247,7 +247,8 @@ Random keywords come from the word pool in `migrations/0002_seed_dictionary.sql`
 
 **Reserved Words:**
 Avoid using the following reserved words:
-`login`, `admin`, `logout`, `api`, `index`, `index.html`, `change_pass`. They can never be claimed as keywords.
+`login`, `admin`, `logout`, `api`, `index`, `index.html`, `change_pass`. They can never be claimed as keywords,
+in any letter case.
 
 ### Chrome Extension 🧩
 
