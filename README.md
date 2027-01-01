@@ -300,7 +300,7 @@ Pika server, so self-hosters should edit `src/client/pages/Privacy.tsx` and `Ter
 
 ### Prerequisites ✅
 
-1. Node.js >= 22
+1. Node.js >= 22.19
 2. pnpm
 
 ### Running Locally 🚧
