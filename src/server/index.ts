@@ -10,6 +10,7 @@ type AppContext = { Bindings: Env }
 const NOT_EXPIRED = "(expires_at IS NULL OR expires_at > datetime('now'))"
 const SESSION_COOKIE = 'session'
 const SESSION_MAX_AGE = 1800 // seconds, same 30-min lifetime as the old Starlette session
+const LOGOUT_COOKIE = 'logged_out'
 const LOGIN_RETRY_AFTER = 60 // seconds, the LOGIN_LIMITER period in wrangler.jsonc
 const PRESET_MINUTES = new Map<string, number>([['1h', 60], ['12h', 720], ['1d', 1440], ['7d', 10080]])
 const DEFAULT_MINUTES = 10080 // 7d
@@ -63,41 +64,54 @@ async function verifyAdminPassword(c: Ctx, password: string): Promise<boolean> {
   return row !== null && (await verifyPassword(password, row.password))
 }
 
-// The signed cookie carries "<expiryMs>.<marker>", where marker is a slice of the
-// stored password hash. Checking the marker lets a password change invalidate every
+// The signed cookie carries "<expiryMs>.<loginMs>.<marker>", where marker is a slice of
+// the stored password hash. Checking the marker lets a password change invalidate every
 // outstanding cookie with no server-side session state.
 const sessionMarker = (passwordHash: string) => passwordHash.slice(-16)
 
-// Returns the stored password hash if the session cookie is valid (signature ok,
-// not expired, marker still matches the current password), else null.
-async function sessionUser(c: Ctx): Promise<string | null> {
-  const value = await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)
-  if (typeof value !== 'string') return null
-  const dot = value.lastIndexOf('.')
-  if (dot < 0 || !(Number(value.slice(0, dot)) > Date.now())) return null
-  const row = await c.env.DB.prepare('SELECT password FROM login WHERE username = ?1')
-    .bind('admin')
-    .first<{ password: string }>()
-  if (row === null || value.slice(dot + 1) !== sessionMarker(row.password)) return null
-  return row.password
-}
-
-async function hasSession(c: Ctx): Promise<boolean> {
-  const hash = await sessionUser(c)
-  if (hash === null) return false
-  await startSession(c, hash) // sliding window: every valid check re-issues the 30-min cookie
-  return true
-}
-
-async function startSession(c: Ctx, passwordHash: string): Promise<void> {
-  const value = `${Date.now() + SESSION_MAX_AGE * 1000}.${sessionMarker(passwordHash)}`
-  await setSignedCookie(c, SESSION_COOKIE, value, c.env.SECRET_KEY, {
+const setAuthCookie = (c: Ctx, name: string, value: string, maxAge: number) =>
+  setSignedCookie(c, name, value, c.env.SECRET_KEY, {
     path: '/',
     httpOnly: true,
     sameSite: 'Lax',
     secure: new URL(c.req.url).protocol === 'https:',
-    maxAge: SESSION_MAX_AGE,
+    maxAge,
   })
+
+const setSession = (c: Ctx, passwordHash: string, loginAt: number) =>
+  setAuthCookie(c, SESSION_COOKIE, `${Date.now() + SESSION_MAX_AGE * 1000}.${loginAt}.${sessionMarker(passwordHash)}`, SESSION_MAX_AGE)
+
+// The parts of a correctly signed session cookie; all zero or empty without one.
+async function readSession(c: Ctx) {
+  const value = (await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)) || ''
+  const [expires, loginAt, marker = ''] = value.split('.')
+  return { expires: Number(expires) || 0, loginAt: Number(loginAt) || 0, marker }
+}
+
+// When this browser last logged out (ms), or 0.
+const loggedOutAt = async (c: Ctx) => Number((await getSignedCookie(c, c.env.SECRET_KEY, LOGOUT_COOKIE)) || 0)
+
+// True if the session cookie is valid: signature ok, not expired, begun after the last
+// logout, and marker still matching the current password.
+async function hasSession(c: Ctx): Promise<boolean> {
+  const { expires, loginAt, marker } = await readSession(c)
+  if (expires <= Date.now() || loginAt <= (await loggedOutAt(c))) return false
+  const row = await c.env.DB.prepare('SELECT password FROM login WHERE username = ?1')
+    .bind('admin')
+    .first<{ password: string }>()
+  if (row === null || marker !== sessionMarker(row.password)) return false
+  await setSession(c, row.password, loginAt) // sliding window: every valid check re-issues the 30-min cookie
+  return true
+}
+
+// Deleting the cookie isn't enough: a request still running re-issues it when it answers.
+// The logout time rules that session out, and is kept longer than such a cookie could last.
+// Logins and logouts may be answered by servers whose clocks differ, so each is made later
+// than the one before it.
+async function endSession(c: Ctx): Promise<void> {
+  const { loginAt } = await readSession(c)
+  deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  await setAuthCookie(c, LOGOUT_COOKIE, String(Math.max(Date.now(), loginAt, await loggedOutAt(c))), 2 * SESSION_MAX_AGE)
 }
 
 function hasBearer(c: Ctx): boolean {
@@ -205,15 +219,15 @@ api.post('/login', async (c) => {
     .first<{ password: string }>()
   if (row === null || !(await verifyPassword(str(password), row.password))) {
     // A failed login also destroys any existing session, like the old backend.
-    deleteCookie(c, SESSION_COOKIE, { path: '/' })
+    await endSession(c)
     return reply(c, 'Unauthorized, wrong username or password.', 401)
   }
-  await startSession(c, row.password)
+  await setSession(c, row.password, Math.max(Date.now(), (await loggedOutAt(c)) + 1))
   return reply(c, 'Successfully logged in!')
 })
 
-api.post('/logout', (c) => {
-  deleteCookie(c, SESSION_COOKIE, { path: '/' })
+api.post('/logout', async (c) => {
+  await endSession(c)
   return reply(c, 'Successfully logged out!')
 })
 

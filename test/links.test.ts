@@ -35,15 +35,16 @@ describe('shortening a URL that already has a link', () => {
     expect(await links(url)).toEqual({ [word]: null })
   })
 
-  it('gives the URL a word when its custom and random links end too soon, and leaves those alone', async () => {
+  // Random strings follow the same rule, but one could happen to be a dictionary word.
+  it('gives the URL a word when its custom links end too soon, and leaves those alone', async () => {
     await shorten(url, '1h', { custom_keyword: own })
-    const random = await shorten(url, '1h', { random_string: true })
+    await shorten(url, '12h', { custom_keyword: 'MyLink2' })
     const word = await shorten(url, '7d')
-    expect([own, random]).not.toContain(word)
-    expect(await links(url)).toEqual({ [own]: HOUR, [random]: HOUR, [word]: WEEK })
+    expect([own, 'MyLink2']).not.toContain(word)
+    expect(await links(url)).toEqual({ [own]: HOUR, MyLink2: 12 * HOUR, [word]: WEEK })
 
     expect(await shorten(url, 'never')).toBe(word)
-    expect(await links(url)).toEqual({ [own]: HOUR, [random]: HOUR, [word]: null })
+    expect(await links(url)).toEqual({ [own]: HOUR, MyLink2: 12 * HOUR, [word]: null })
   })
 
   it('prefers the word to a custom link that lasts longer', async () => {

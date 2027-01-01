@@ -281,7 +281,7 @@ pnpm build          # 輸出至 chrome-extension/dist
 
 ### 事前準備 ✅
 
-1. Node.js >= 22
+1. Node.js >= 22.19
 2. pnpm
 
 ### 本機執行 🚧
