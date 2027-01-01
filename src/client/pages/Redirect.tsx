@@ -20,7 +20,7 @@ export default function Redirect() {
         if (cancelled) return;
         const url = res.data.data?.original_url;
         if (res.ok && url && /^https?:\/\//i.test(url)) {
-          window.location.href = url;
+          window.location.replace(url); // not href: Back would return here and redirect again
         } else {
           setError(true);
           timerId = setTimeout(() => navigate('/'), 2000);
