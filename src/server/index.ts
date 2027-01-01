@@ -10,7 +10,7 @@ type AppContext = { Bindings: Env }
 const NOT_EXPIRED = "(expires_at IS NULL OR expires_at > datetime('now'))"
 const SESSION_COOKIE = 'session'
 const SESSION_MAX_AGE = 1800 // seconds, same 30-min lifetime as the old Starlette session
-const LOGOUT_COOKIE = 'logged_out'
+const LOGOUT_COOKIE = 'last_logout'
 const LOGIN_RETRY_AFTER = 60 // seconds, the LOGIN_LIMITER period in wrangler.jsonc
 const PRESET_MINUTES = new Map<string, number>([['1h', 60], ['12h', 720], ['1d', 1440], ['7d', 10080]])
 const DEFAULT_MINUTES = 10080 // 7d
@@ -64,7 +64,7 @@ async function verifyAdminPassword(c: Ctx, password: string): Promise<boolean> {
   return row !== null && (await verifyPassword(password, row.password))
 }
 
-// The signed cookie carries "<expiryMs>.<loginMs>.<marker>", where marker is a slice of
+// The signed cookie carries "<expiryMs>.<logoutId>.<marker>", where marker is a slice of
 // the stored password hash. Checking the marker lets a password change invalidate every
 // outstanding cookie with no server-side session state.
 const sessionMarker = (passwordHash: string) => passwordHash.slice(-16)
@@ -78,40 +78,35 @@ const setAuthCookie = (c: Ctx, name: string, value: string, maxAge: number) =>
     maxAge,
   })
 
-const setSession = (c: Ctx, passwordHash: string, loginAt: number) =>
-  setAuthCookie(c, SESSION_COOKIE, `${Date.now() + SESSION_MAX_AGE * 1000}.${loginAt}.${sessionMarker(passwordHash)}`, SESSION_MAX_AGE)
+const setSession = (c: Ctx, passwordHash: string, logoutId: string) =>
+  setAuthCookie(c, SESSION_COOKIE, `${Date.now() + SESSION_MAX_AGE * 1000}.${logoutId}.${sessionMarker(passwordHash)}`, SESSION_MAX_AGE)
 
-// The parts of a correctly signed session cookie; all zero or empty without one.
-async function readSession(c: Ctx) {
-  const value = (await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)) || ''
-  const [expires, loginAt, marker = ''] = value.split('.')
-  return { expires: Number(expires) || 0, loginAt: Number(loginAt) || 0, marker }
+// Deleting the session cookie doesn't make a logout final: a request or a login that is
+// still running sets it again when it answers. So each logout also leaves a random id, a
+// session remembers the id its login was sent with, and one with any other id is over.
+// The id outlasts every cookie such a late answer could set.
+async function endSession(c: Ctx): Promise<void> {
+  deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  await setAuthCookie(c, LOGOUT_COOKIE, crypto.randomUUID(), 2 * SESSION_MAX_AGE)
 }
 
-// When this browser last logged out (ms), or 0.
-const loggedOutAt = async (c: Ctx) => Number((await getSignedCookie(c, c.env.SECRET_KEY, LOGOUT_COOKIE)) || 0)
+// The id this browser's last logout left, or '' if that was long ago or never.
+const lastLogoutId = async (c: Ctx) => (await getSignedCookie(c, c.env.SECRET_KEY, LOGOUT_COOKIE)) || ''
 
-// True if the session cookie is valid: signature ok, not expired, begun after the last
-// logout, and marker still matching the current password.
+// True if the session cookie is valid: signature ok, not expired, no logout since the
+// login, and marker still matching the current password.
 async function hasSession(c: Ctx): Promise<boolean> {
-  const { expires, loginAt, marker } = await readSession(c)
-  if (expires <= Date.now() || loginAt <= (await loggedOutAt(c))) return false
+  const value = (await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)) || ''
+  const [expires, logoutId, marker] = value.split('.')
+  if (!(Number(expires) > Date.now())) return false
+  const lastLogout = await lastLogoutId(c)
+  if (lastLogout !== '' && logoutId !== lastLogout) return false
   const row = await c.env.DB.prepare('SELECT password FROM login WHERE username = ?1')
     .bind('admin')
     .first<{ password: string }>()
   if (row === null || marker !== sessionMarker(row.password)) return false
-  await setSession(c, row.password, loginAt) // sliding window: every valid check re-issues the 30-min cookie
+  await setSession(c, row.password, logoutId) // sliding window: every valid check re-issues the 30-min cookie
   return true
-}
-
-// Deleting the cookie isn't enough: a request still running re-issues it when it answers.
-// The logout time rules that session out, and is kept longer than such a cookie could last.
-// Logins and logouts may be answered by servers whose clocks differ, so each is made later
-// than the one before it.
-async function endSession(c: Ctx): Promise<void> {
-  const { loginAt } = await readSession(c)
-  deleteCookie(c, SESSION_COOKIE, { path: '/' })
-  await setAuthCookie(c, LOGOUT_COOKIE, String(Math.max(Date.now(), loginAt, await loggedOutAt(c))), 2 * SESSION_MAX_AGE)
 }
 
 function hasBearer(c: Ctx): boolean {
@@ -222,7 +217,7 @@ api.post('/login', async (c) => {
     await endSession(c)
     return reply(c, 'Unauthorized, wrong username or password.', 401)
   }
-  await setSession(c, row.password, Math.max(Date.now(), (await loggedOutAt(c)) + 1))
+  await setSession(c, row.password, await lastLogoutId(c))
   return reply(c, 'Successfully logged in!')
 })
 

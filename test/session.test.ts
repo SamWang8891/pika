@@ -57,7 +57,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Moves the server's clock, from wherever it is now. */
+/** Every order of the items. */
+const orders = <T>(items: T[]): T[][] =>
+  items.length < 2 ? [items] : items.flatMap((item, i) => orders(items.toSpliced(i, 1)).map((rest) => [item, ...rest]))
+
+/** Moves the clock, from wherever it is now. */
 const moveClock = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
 
 describe('logging in and out', () => {
@@ -95,6 +99,25 @@ describe('logging in and out', () => {
     expect(await browser.isLoggedIn()).toBe(false)
   })
 
+  it('stays logged out whatever order requests sent together are handled and answered in', async () => {
+    for (const handled of orders(['records', 'login', 'logout'])) {
+      for (const answered of orders(handled)) {
+        browser = new Browser()
+        await browser.logout()
+        await browser.login()
+        const requests = new Map([
+          ['records', browser.prepare('GET', 'get_all_records')],
+          ['login', browser.prepare('POST', 'login', { username: 'admin', password })],
+          ['logout', browser.prepare('POST', 'logout')],
+        ])
+        const answers = new Map<string, Response>()
+        for (const name of handled) answers.set(name, await requests.get(name)!())
+        for (const name of answered) expect(browser.receive(answers.get(name)!)).toBe(200)
+        expect(await browser.isLoggedIn(), `handled ${handled}, answered ${answered}`).toBe(false)
+      }
+    }
+  })
+
   it('stays logged out even if the session cookie had just run out', async () => {
     await browser.login()
     const late = browser.prepare('GET', 'get_all_records')
@@ -104,27 +127,14 @@ describe('logging in and out', () => {
     expect(await browser.isLoggedIn()).toBe(false)
   })
 
-  it('stays logged out when the login was answered by a server with a fast clock', async () => {
-    moveClock(2000)
-    await browser.login()
-    vi.useRealTimers()
-    const late = await browser.prepare('GET', 'get_all_records')()
-    await browser.logout()
-    await browser.logout() // without a session this time, which must not move the logout back
-    browser.receive(late)
-    expect(await browser.isLoggedIn()).toBe(false)
-  })
-
-  it('can log in again straight away, even at a server with a slow clock', async () => {
+  it('can log in again straight away', async () => {
     await browser.login()
     await browser.logout()
     await browser.login()
     expect(await browser.isLoggedIn()).toBe(true)
+    expect(await browser.isLoggedIn()).toBe(true) // with the session the first check renewed
 
-    await browser.logout()
-    moveClock(-2000)
-    await browser.login()
-    vi.useRealTimers()
+    browser.drop('last_logout') // it runs out after an hour, which must not end the session
     expect(await browser.isLoggedIn()).toBe(true)
   })
 
@@ -161,7 +171,7 @@ describe('logging in and out', () => {
     browser.set('session', `${Date.now() + 60_000}.${Date.now()}.x`)
     expect(await browser.isLoggedIn()).toBe(false)
     await browser.login()
-    browser.set('logged_out', String(Date.now() + 60_000))
+    browser.set('last_logout', `${crypto.randomUUID()}.x`)
     expect(await browser.isLoggedIn()).toBe(true)
   })
 })

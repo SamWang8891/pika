@@ -51,8 +51,8 @@ export default function Privacy() {
       <ul>
         <li>
           The admin panel sets one session cookie. It is HttpOnly and expires after 30 minutes of
-          inactivity. Logging out or entering a wrong password leaves an HttpOnly cookie that holds only
-          the time, and expires after an hour. Visitors who don't use the admin panel get no cookies.
+          inactivity. Logging out or entering a wrong password leaves an HttpOnly cookie that holds only a
+          random number, and expires after an hour. Visitors who don't use the admin panel get no cookies.
         </li>
         <li>Your light/dark theme choice is saved in your browser's local storage and stays on your device.</li>
       </ul>
