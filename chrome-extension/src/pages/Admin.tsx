@@ -10,7 +10,7 @@ export default function Admin() {
   const [records, setRecords] = useState<UrlRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteInput, setDeleteInput] = useState('');
-  const [deleting, setDeleting] = useState<string | null>(null); // short key being deleted
+  const [deleting, setDeleting] = useState<string | null>(null); // short key being deleted, '*' for all
   // window.confirm is unreliable in an extension popup, so Purge All confirms inline.
   const [confirmPurge, setConfirmPurge] = useState(false);
   const navigate = useNavigate();
@@ -89,6 +89,7 @@ export default function Admin() {
 
   async function handlePurgeAll() {
     setConfirmPurge(false);
+    setDeleting('*');
     try {
       const res = await api.deleteAllRecords();
       if (res.status === 401) { navigate('/login'); return; }
@@ -97,6 +98,8 @@ export default function Admin() {
       await fetchRecords();
     } catch {
       toast.error('Network error');
+    } finally {
+      setDeleting(null);
     }
   }
 
@@ -122,13 +125,14 @@ export default function Admin() {
             <button className="btn btn-secondary" style={compactBtnStyle} onClick={() => setConfirmPurge(false)} autoFocus>
               Cancel
             </button>
-            <button className="btn btn-danger" style={compactBtnStyle} onClick={handlePurgeAll}>
+            <button className="btn btn-danger" style={compactBtnStyle} onClick={handlePurgeAll} disabled={deleting !== null}>
               Delete all
             </button>
           </div>
         ) : (
           <div style={actionBarStyle}>
-            <button className="btn btn-secondary" style={compactBtnStyle} onClick={() => navigate('/logout')}>
+            {/* Not during a delete: its answer renews the session cookie, which would undo the logout. */}
+            <button className="btn btn-secondary" style={compactBtnStyle} onClick={() => navigate('/logout')} disabled={deleting !== null}>
               <svg width="16" height="16" viewBox="0 -960 960 960" fill="currentColor">
                 <path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h280v80H200Zm440-160-55-58 102-102H360v-80h327L585-622l55-58 200 200-200 200Z" />
               </svg>
@@ -141,7 +145,7 @@ export default function Admin() {
               Password
             </button>
             <div style={{ flex: 1 }} />
-            <button className="btn btn-danger" style={compactBtnStyle} onClick={() => setConfirmPurge(true)}>
+            <button className="btn btn-danger" style={compactBtnStyle} onClick={() => setConfirmPurge(true)} disabled={deleting !== null}>
               <svg width="16" height="16" viewBox="0 -960 960 960" fill="currentColor">
                 <path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Z" />
               </svg>

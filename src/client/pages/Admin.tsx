@@ -9,7 +9,7 @@ export default function Admin() {
   const [records, setRecords] = useState<UrlRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteInput, setDeleteInput] = useState('');
-  const [deleting, setDeleting] = useState<string | null>(null); // short key being deleted
+  const [deleting, setDeleting] = useState<string | null>(null); // short key being deleted, '*' for all
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -81,6 +81,7 @@ export default function Admin() {
 
   async function handlePurgeAll() {
     if (!window.confirm('Are you sure you want to delete ALL records? This cannot be undone.')) return;
+    setDeleting('*');
     try {
       const res = await deleteAllRecords();
       if (res.status === 401) { navigate('/login'); return; }
@@ -89,6 +90,8 @@ export default function Admin() {
       await fetchRecords();
     } catch {
       toast.error('Network error');
+    } finally {
+      setDeleting(null);
     }
   }
 
@@ -107,7 +110,8 @@ export default function Admin() {
       {/* Action bar */}
       <div className="card animate-fade-in-up delay-1" style={{ marginBottom: 16 }}>
         <div style={actionBarStyle}>
-          <button className="btn btn-secondary" onClick={() => navigate('/logout')}>
+          {/* Not during a delete: its answer renews the session cookie, which would undo the logout. */}
+          <button className="btn btn-secondary" onClick={() => navigate('/logout')} disabled={deleting !== null}>
             <svg width="16" height="16" viewBox="0 -960 960 960" fill="currentColor">
               <path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h280v80H200Zm440-160-55-58 102-102H360v-80h327L585-622l55-58 200 200-200 200Z" />
             </svg>
@@ -120,7 +124,7 @@ export default function Admin() {
             Password
           </button>
           <div style={{ flex: 1 }} />
-          <button className="btn btn-danger" onClick={handlePurgeAll}>
+          <button className="btn btn-danger" onClick={handlePurgeAll} disabled={deleting !== null}>
             <svg width="16" height="16" viewBox="0 -960 960 960" fill="currentColor">
               <path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Z" />
             </svg>
