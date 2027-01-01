@@ -12,6 +12,9 @@ export function asciiUrl(url: string): string | null {
   }
 }
 
+/** The most a QR code holds at the QR library's default error correction (level Q); it throws past this. */
+export const QR_MAX_CHARS = 1663
+
 /** "Https://x" → "https://x" (phone keyboards capitalise the first letter). */
 export const lowerScheme = (url: string) => url.replace(HTTP_RE, (scheme) => scheme.toLowerCase())
 
