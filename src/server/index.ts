@@ -112,6 +112,17 @@ function hasBearer(c: Ctx): boolean {
 // Session OR static bearer token, same as the old backend.
 const isAuthed = async (c: Ctx) => hasBearer(c) || (await hasSession(c))
 
+// Who a login attempt counts against. An IPv6 client usually holds a whole /64 and can
+// switch address on every attempt, so IPv6 is counted per /64 (the first four groups).
+function loginLimitKey(ip: string): string {
+  if (!ip.includes(':')) return ip
+  const [head, tail = ''] = ip.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const zeros = Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0')
+  return [...left, ...zeros, ...right].slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':')
+}
+
 // ── time / expiry ───────────────────────────────────────────────────────────
 
 const fmtUTC = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ')
@@ -179,7 +190,7 @@ api.post('/login', async (c) => {
   // Brute-force guard (see LOGIN_LIMITER in wrangler.jsonc). Cloudflare always sets
   // CF-Connecting-IP in production; the fallback only matters in local tooling.
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown'
-  if (!(await c.env.LOGIN_LIMITER.limit({ key: `login:${ip}` })).success) {
+  if (!(await c.env.LOGIN_LIMITER.limit({ key: `login:${loginLimitKey(ip)}` })).success) {
     c.header('Retry-After', String(LOGIN_RETRY_AFTER))
     return reply(c, 'Too many login attempts. Try again in a minute.', 429)
   }

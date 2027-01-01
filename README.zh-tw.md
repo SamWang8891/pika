@@ -214,7 +214,7 @@ pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='pbk
 
 ### 速率限制 🕒
 
-管理員登入由 worker 本身限制速率：**每個 IP 每分鐘 5 次**，超過的請求會收到 `429 Too Many Requests`
+管理員登入由 worker 本身限制速率：**每個 IP 每分鐘 5 次**（IPv6 以 /64 計算），超過的請求會收到 `429 Too Many Requests`
 與 `Retry-After: 60`。這使用 Cloudflare 的
 [Workers 速率限制 binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 （`wrangler.jsonc` 中的 `LOGIN_LIMITER`），不需額外設定。計數是近似值且依 Cloudflare 機房分開計算，

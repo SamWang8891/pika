@@ -230,8 +230,8 @@ pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='' W
 
 ### Rate Limiting 🕒
 
-Admin login is rate-limited by the worker itself: **5 attempts per minute per IP**. Further attempts get
-`429 Too Many Requests` with `Retry-After: 60`. It uses Cloudflare's
+Admin login is rate-limited by the worker itself: **5 attempts per minute per IP** (per /64 for IPv6).
+Further attempts get `429 Too Many Requests` with `Retry-After: 60`. It uses Cloudflare's
 [Workers rate-limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 (`LOGIN_LIMITER` in `wrangler.jsonc`), which needs no setup. The count is approximate and kept per Cloudflare
 location, which is plenty to make guessing the password impractical.
