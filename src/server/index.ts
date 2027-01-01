@@ -161,7 +161,11 @@ const randomKey = (len: number): string =>
   [...crypto.getRandomValues(new Uint8Array(len))].map((b) => ALNUM[b % ALNUM.length]).join('')
 
 const reply = (c: Ctx, message: string, status = 200) => c.json({ message, data: null }, status as 200)
-const body = (c: Ctx) => c.req.json().catch(() => ({}) as Record<string, unknown>)
+// Anything but a JSON object counts as an empty one (`null` parses, but has no fields to read).
+const body = async (c: Ctx): Promise<Record<string, unknown>> => {
+  const parsed: unknown = await c.req.json().catch(() => null)
+  return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+}
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
 // Unauthenticated identity probe for clients that point at a user-chosen server
