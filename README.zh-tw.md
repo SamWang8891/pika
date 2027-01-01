@@ -144,7 +144,8 @@
    ```bash
    pnpm db:migrate
    ```
-4. 設定密鑰：
+   植入的 `admin` 帳號**沒有可用的密碼**——在步驟 6 設定密碼之前，任何人都無法登入。
+4. 設定密鑰（兩者都設定好之前，worker 對 `/api/v4/*` 一律回傳 `500`）：
    ```bash
    pnpm wrangler secret put SECRET_KEY    # 例如 openssl rand -hex 64
    pnpm wrangler secret put BEARER_TOKEN  # 例如 openssl rand -hex 16
@@ -153,7 +154,14 @@
    ```bash
    pnpm run deploy
    ```
-6. 大功告成！若想讓短網址使用自己的網域，可為 worker 加上
+6. 使用 bearer token 設定管理員密碼（至少 8 個字元）：
+   ```bash
+   curl -X POST https://<你的 worker 網址>/api/v4/change_pass \
+     -H "Authorization: Bearer <BEARER_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"new_pass":"你的高強度密碼"}'
+   ```
+7. 大功告成！若想讓短網址使用自己的網域，可為 worker 加上
    [自訂網域](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
 
 ### 導向行為 🔀
@@ -195,21 +203,15 @@ curl -X POST https://example.com/api/v4/create_record \
 
 在 `https://example.com/admin` 訪問管理員面板。
 
-預設管理員帳號：
-
-```plaintext
-使用者: admin
-密碼: password
-```
-
-請在第一次登錄後更改密碼。
+使用者名稱是 `admin`；密碼在部署時（步驟 6）以 bearer token 呼叫 `/api/v4/change_pass` 設定。沒有預設密碼。
 
 ### 重設管理員密碼 🔑
 
-忘記密碼了嗎？將密碼重設回 `password`（`\$` 跳脫字元不可省略——雜湊值中含有 `$`）：
+忘記密碼了嗎？先清除密碼，再用 bearer token 設定新密碼（同部署步驟 6）。
+密碼為空值時一律無法通過驗證，因此這段期間沒有人能登入：
 
 ```bash
-pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='pbkdf2\$100000\$I/3PIRTUbXeLEOYhShbQrw==\$gT/GEuB1CrPa7URCcXVcOa8Pis48gWlA5yeq94SoLjQ=' WHERE username='admin'"
+pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='' WHERE username='admin'"
 ```
 
 ### 速率限制 🕒
@@ -301,7 +303,8 @@ Chrome 擴充功能是獨立的套件：在 `chrome-extension/` 內執行 `pnpm 
 
 需要驗證的 API 端點（`change_pass`、`delete_record`、`get_all_records`、`delete_all_records`）
 可改用 `Authorization: Bearer <BEARER_TOKEN>` 標頭取代 session cookie，腳本不需登入。
-Bearer token 在 `change_pass` 上也會跳過目前密碼的檢查。
+Bearer token 在 `change_pass` 上也會跳過目前密碼的檢查；以 **session 登入**呼叫 `change_pass`
+則必須附上正確的 `current_pass`。新密碼至少 8 個字元，且更改密碼會讓所有既有的登入失效。
 
 `GET /api/v4/health` 不需驗證，用來表明伺服器身分，讓連到使用者自填位址的客戶端（例如 Chrome
 擴充功能）確認對方確實是 Pika：
