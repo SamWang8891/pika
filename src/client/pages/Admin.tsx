@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { adminCheck, getAllRecords, deleteRecord, deleteRecordByShort, deleteAllRecords } from '../api';
@@ -13,52 +13,70 @@ export default function Admin() {
   const navigate = useNavigate();
   const toast = useToast();
 
+  // Once the user has left this page, a late answer must not pull them to /login or start
+  // another request.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const toLogin = useCallback(() => {
+    if (mounted.current) navigate('/login');
+  }, [navigate]);
+
   const fetchRecords = useCallback(async () => {
+    if (!mounted.current) return;
     try {
       const res = await getAllRecords();
       if (res.status === 401) {
-        navigate('/login');
+        toLogin();
         return;
       }
       if (res.ok) {
         setRecords(res.data.data.records);
+      } else {
+        // Don't let a 5xx pass for an empty list ("No records yet.").
+        toast.error(res.data?.message || 'Failed to load records');
       }
     } catch {
       toast.error('Failed to load records');
     } finally {
       setLoading(false);
     }
-  }, [navigate, toast]);
+  }, [toLogin, toast]);
 
   useEffect(() => {
     (async () => {
       try {
         const authRes = await adminCheck();
         if (!authRes.ok) {
-          navigate('/login');
+          toLogin();
           return;
         }
         await fetchRecords();
       } catch {
         // The network dropped — don't strand the page on the loading spinner
         // forever; send the user to login to retry.
-        navigate('/login');
+        toLogin();
       }
     })();
-  }, [navigate, fetchRecords]);
+  }, [toLogin, fetchRecords]);
 
-  async function runDelete(key: string, doDelete: () => ReturnType<typeof deleteRecord>) {
-    if (deleting) return; // one delete in flight at a time
+  // Resolves to whether the record was deleted.
+  async function runDelete(key: string, doDelete: () => ReturnType<typeof deleteRecord>): Promise<boolean> {
+    if (deleting) return false; // one delete in flight at a time
     setDeleting(key);
     try {
       const res = await doDelete();
-      if (res.status === 401) { navigate('/login'); return; }
+      if (res.status === 401) { toLogin(); return false; }
       if (res.status === 300) { toast.warn('Multiple records found. Be more specific.'); }
       else if (res.status === 404) { toast.error('Record not found'); }
       else if (!res.ok) { toast.error(res.data?.message || 'Delete failed'); }
       await fetchRecords();
+      return res.ok;
     } catch {
       toast.error('Network error');
+      return false;
     } finally {
       setDeleting(null);
     }
@@ -75,8 +93,8 @@ export default function Admin() {
     // A full short link names exactly one record, so delete it by key. Anything else
     // (original URL or bare key) keeps the server's fuzzy match.
     const key = shortKeyOf(val);
-    await runDelete(val, key ? () => deleteRecordByShort(key) : () => deleteRecord(val));
-    setDeleteInput('');
+    const deleted = await runDelete(val, key ? () => deleteRecordByShort(key) : () => deleteRecord(val));
+    if (deleted) setDeleteInput('');
   }
 
   async function handlePurgeAll() {
@@ -84,7 +102,7 @@ export default function Admin() {
     setDeleting('*');
     try {
       const res = await deleteAllRecords();
-      if (res.status === 401) { navigate('/login'); return; }
+      if (res.status === 401) { toLogin(); return; }
       if (res.ok) { toast.success('All records purged'); }
       else { toast.error(res.data?.message || 'Purge failed'); }
       await fetchRecords();
@@ -175,7 +193,7 @@ export default function Admin() {
               </thead>
               <tbody>
                 {records.map((r, i) => (
-                  <tr key={r.short} className="animate-fade-in" style={{ animationDelay: `${i * 0.03}s` }}>
+                  <tr key={r.short} className="animate-fade-in" style={{ animationDelay: `${Math.min(i, 20) * 0.03}s` }}>
                     <td>
                       <a
                         href={r.orig}
