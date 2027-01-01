@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { deleteCookie, getCookie, getSignedCookie, setSignedCookie } from 'hono/cookie'
+import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie'
 import { FORBIDDEN_KEYWORDS, KEYWORD_RE, PIKA_VERSION } from '../shared/types'
 import type { ApiResponse, HealthData } from '../shared/types'
 import { asciiUrl, lowerScheme, normalizeUrl } from '../shared/url'
@@ -78,35 +78,40 @@ const setAuthCookie = (c: Ctx, name: string, value: string, maxAge: number) =>
     maxAge,
   })
 
+const setSession = (c: Ctx, passwordHash: string, loginAt: number) =>
+  setAuthCookie(c, SESSION_COOKIE, `${Date.now() + SESSION_MAX_AGE * 1000}.${loginAt}.${sessionMarker(passwordHash)}`, SESSION_MAX_AGE)
+
+// The parts of a correctly signed session cookie; all zero or empty without one.
+async function readSession(c: Ctx) {
+  const value = (await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)) || ''
+  const [expires, loginAt, marker = ''] = value.split('.')
+  return { expires: Number(expires) || 0, loginAt: Number(loginAt) || 0, marker }
+}
+
 // When this browser last logged out (ms), or 0.
 const loggedOutAt = async (c: Ctx) => Number((await getSignedCookie(c, c.env.SECRET_KEY, LOGOUT_COOKIE)) || 0)
 
 // True if the session cookie is valid: signature ok, not expired, begun after the last
 // logout, and marker still matching the current password.
 async function hasSession(c: Ctx): Promise<boolean> {
-  const value = await getSignedCookie(c, c.env.SECRET_KEY, SESSION_COOKIE)
-  if (typeof value !== 'string') return false
-  const [expires, loginAt, marker] = value.split('.')
-  // Written as !(a > b) so that a missing or garbled number fails too.
-  if (!(Number(expires) > Date.now())) return false
-  if (!(Number(loginAt) > (await loggedOutAt(c)))) return false
+  const { expires, loginAt, marker } = await readSession(c)
+  if (expires <= Date.now() || loginAt <= (await loggedOutAt(c))) return false
   const row = await c.env.DB.prepare('SELECT password FROM login WHERE username = ?1')
     .bind('admin')
     .first<{ password: string }>()
   if (row === null || marker !== sessionMarker(row.password)) return false
-  await setSession(c, row.password, Number(loginAt)) // sliding window: every valid check re-issues the 30-min cookie
+  await setSession(c, row.password, loginAt) // sliding window: every valid check re-issues the 30-min cookie
   return true
 }
 
-const setSession = (c: Ctx, passwordHash: string, loginAt: number) =>
-  setAuthCookie(c, SESSION_COOKIE, `${Date.now() + SESSION_MAX_AGE * 1000}.${loginAt}.${sessionMarker(passwordHash)}`, SESSION_MAX_AGE)
-
 // Deleting the cookie isn't enough: a request still running re-issues it when it answers.
 // The logout time rules that session out, and is kept longer than such a cookie could last.
+// Logins and logouts may be answered by servers whose clocks differ, so each is made later
+// than the one before it.
 async function endSession(c: Ctx): Promise<void> {
-  if (getCookie(c, SESSION_COOKIE) === undefined) return // visitors who never log in get no cookies
+  const { loginAt } = await readSession(c)
   deleteCookie(c, SESSION_COOKIE, { path: '/' })
-  await setAuthCookie(c, LOGOUT_COOKIE, String(Date.now()), 2 * SESSION_MAX_AGE)
+  await setAuthCookie(c, LOGOUT_COOKIE, String(Math.max(Date.now(), loginAt, await loggedOutAt(c))), 2 * SESSION_MAX_AGE)
 }
 
 function hasBearer(c: Ctx): boolean {
@@ -217,7 +222,6 @@ api.post('/login', async (c) => {
     await endSession(c)
     return reply(c, 'Unauthorized, wrong username or password.', 401)
   }
-  // Always after the last logout, even if the two were answered by servers whose clocks differ.
   await setSession(c, row.password, Math.max(Date.now(), (await loggedOutAt(c)) + 1))
   return reply(c, 'Successfully logged in!')
 })

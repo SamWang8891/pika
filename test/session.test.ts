@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import app from '../src/server/index'
-import { post } from './helpers'
+import { create, post } from './helpers'
 
 const password = 'correct horse'
 
@@ -36,8 +36,13 @@ class Browser {
     this.cookies.set(name, value)
   }
 
-  get cookieNames() {
-    return [...this.cookies.keys()]
+  /** What happens to a cookie when its Max-Age runs out. */
+  drop(name: string) {
+    this.cookies.delete(name)
+  }
+
+  has(name: string) {
+    return this.cookies.has(name)
   }
 }
 
@@ -48,6 +53,13 @@ beforeEach(async () => {
   browser = new Browser()
 })
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+/** Moves the server's clock, from wherever it is now. */
+const moveClock = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
+
 describe('logging in and out', () => {
   it('lasts until logging out', async () => {
     expect(await browser.isLoggedIn()).toBe(false)
@@ -55,6 +67,17 @@ describe('logging in and out', () => {
     expect(await browser.isLoggedIn()).toBe(true)
     expect(await browser.request('GET', 'get_all_records')).toBe(200)
     await browser.logout()
+    expect(browser.has('session')).toBe(false)
+    expect(await browser.isLoggedIn()).toBe(false)
+  })
+
+  it('lasts for 30 minutes after the last activity', async () => {
+    await browser.login()
+    moveClock(20 * 60_000)
+    expect(await browser.isLoggedIn()).toBe(true)
+    moveClock(20 * 60_000)
+    expect(await browser.isLoggedIn()).toBe(true)
+    moveClock(31 * 60_000)
     expect(await browser.isLoggedIn()).toBe(false)
   })
 
@@ -72,10 +95,36 @@ describe('logging in and out', () => {
     expect(await browser.isLoggedIn()).toBe(false)
   })
 
-  it('can log in again straight away', async () => {
+  it('stays logged out even if the session cookie had just run out', async () => {
+    await browser.login()
+    const late = browser.prepare('GET', 'get_all_records')
+    browser.drop('session')
+    await browser.logout()
+    expect(browser.receive(await late())).toBe(200)
+    expect(await browser.isLoggedIn()).toBe(false)
+  })
+
+  it('stays logged out when the login was answered by a server with a fast clock', async () => {
+    moveClock(2000)
+    await browser.login()
+    vi.useRealTimers()
+    const late = await browser.prepare('GET', 'get_all_records')()
+    await browser.logout()
+    await browser.logout() // without a session this time, which must not move the logout back
+    browser.receive(late)
+    expect(await browser.isLoggedIn()).toBe(false)
+  })
+
+  it('can log in again straight away, even at a server with a slow clock', async () => {
     await browser.login()
     await browser.logout()
     await browser.login()
+    expect(await browser.isLoggedIn()).toBe(true)
+
+    await browser.logout()
+    moveClock(-2000)
+    await browser.login()
+    vi.useRealTimers()
     expect(await browser.isLoggedIn()).toBe(true)
   })
 
@@ -101,23 +150,18 @@ describe('logging in and out', () => {
     expect(await browser.isLoggedIn()).toBe(false)
   })
 
-  it('sets cookies only for someone who has logged in', async () => {
-    await browser.isLoggedIn()
-    await browser.login('wrong')
-    await browser.logout()
-    expect(browser.cookieNames).toEqual([])
-
-    await browser.login()
-    expect(browser.cookieNames).toEqual(['session'])
-    await browser.logout()
-    expect(browser.cookieNames).toEqual(['logged_out'])
+  it('sets no cookies for visitors who only use short links', async () => {
+    const created = await create({ url: 'https://example.com', custom_keyword: 'visit1' })
+    const opened = await app.request('/visit1', {}, env)
+    expect([created.status, opened.status]).toEqual([200, 307])
+    expect([...created.headers.getSetCookie(), ...opened.headers.getSetCookie()]).toEqual([])
   })
 
   it('ignores forged cookies', async () => {
     browser.set('session', `${Date.now() + 60_000}.${Date.now()}.x`)
     expect(await browser.isLoggedIn()).toBe(false)
-    browser.set('logged_out', String(Date.now() + 60_000)) // must not lock anyone out
     await browser.login()
+    browser.set('logged_out', String(Date.now() + 60_000))
     expect(await browser.isLoggedIn()).toBe(true)
   })
 })
