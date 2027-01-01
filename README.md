@@ -294,6 +294,7 @@ Pika server, so self-hosters should edit `src/client/pages/Privacy.tsx` and `Ter
 - `src/server`: The Hono worker — `/api/v4`, short-link redirects, SPA asset serving.
 - `src/shared`: Types and constants shared by both.
 - `migrations`: D1 schema and dictionary seed.
+- `test`: API tests. They run in the Workers runtime with a local D1.
 - `chrome-extension`: The Chrome extension (its own Vite + React package; reuses `src/shared` and
   `src/client/style.css`). See [`chrome-extension/README.md`](chrome-extension/README.md).
 
@@ -310,13 +311,14 @@ pnpm db:migrate:local   # local D1 in .wrangler/
 pnpm dev                # Vite dev server with the worker and local D1
 ```
 
-Local secrets live in `.dev.vars` (copy `.dev.vars.example`). `pnpm check` type-checks and builds;
-`pnpm preview` serves the production build locally.
+Local secrets live in `.dev.vars` (copy `.dev.vars.example`). `pnpm check` type-checks and builds,
+`pnpm test` runs the API tests, and `pnpm preview` serves the production build locally.
 
 The Chrome extension is a separate package: run `pnpm install` and `pnpm build` inside `chrome-extension/`,
 then connect it to the URL `pnpm dev` prints. See [`chrome-extension/README.md`](chrome-extension/README.md).
 
-Every pull request runs CI (`.github/workflows/ci.yml`): `pnpm check` for the web app and for the extension.
+Every pull request runs CI (`.github/workflows/ci.yml`): `pnpm check` for the web app and for the extension,
+and `pnpm test` for the API.
 
 ### API Access for Scripts 🤖
 

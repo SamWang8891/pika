@@ -275,6 +275,7 @@ pnpm build          # 輸出至 chrome-extension/dist
 - `src/server`：Hono worker——`/api/v4`、短網址導向、SPA 靜態資源。
 - `src/shared`：前後端共用的型別與常數。
 - `migrations`：D1 資料表結構與字典種子。
+- `test`：API 測試，在 Workers 執行環境與本機 D1 上執行。
 - `chrome-extension`：Chrome 擴充功能（獨立的 Vite + React 套件，共用 `src/shared` 與
   `src/client/style.css`）。詳見 [`chrome-extension/README.md`](chrome-extension/README.md)。
 
@@ -291,13 +292,14 @@ pnpm db:migrate:local   # 本機 D1，位於 .wrangler/
 pnpm dev                # Vite 開發伺服器，含 worker 與本機 D1
 ```
 
-本機密鑰放在 `.dev.vars`（可複製 `.dev.vars.example`）。`pnpm check` 會做型別檢查與建構；
-`pnpm preview` 會在本機以正式版建構執行。
+本機密鑰放在 `.dev.vars`（可複製 `.dev.vars.example`）。`pnpm check` 會做型別檢查與建構，
+`pnpm test` 會執行 API 測試，`pnpm preview` 會在本機以正式版建構執行。
 
 Chrome 擴充功能是獨立的套件：在 `chrome-extension/` 內執行 `pnpm install` 與 `pnpm build`，
 再將它連到 `pnpm dev` 印出的網址。詳見 [`chrome-extension/README.md`](chrome-extension/README.md)。
 
-每個 pull request 都會執行 CI（`.github/workflows/ci.yml`）：分別對網頁版與擴充功能執行 `pnpm check`。
+每個 pull request 都會執行 CI（`.github/workflows/ci.yml`）：分別對網頁版與擴充功能執行 `pnpm check`，
+並以 `pnpm test` 測試 API。
 
 ### 腳本存取 API 🤖
 

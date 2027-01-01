@@ -1,4 +1,4 @@
-# Type-check and build both packages on every pull request.
+# Type-check and build both packages, and test the API, on every pull request.
 name: CI
 
 on:
@@ -27,8 +27,10 @@ jobs:
           cache: true
           cache_dependency_path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      # tsc -b over the client and worker projects, then the Vite + Cloudflare build.
+      # tsc -b over the client, worker, and test projects, then the Vite + Cloudflare build.
       - run: pnpm check
+      # The API tests, in the Workers runtime with a local D1.
+      - run: pnpm test
 
   extension:
     name: Chrome extension
