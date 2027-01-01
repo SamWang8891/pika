@@ -305,10 +305,29 @@ api.post('/create_record', async (c) => {
     return keyed('Custom record created!', keyword)
   }
 
-  // Random path: dedup by exact original URL first.
-  const dup = await db.prepare(`SELECT short FROM urls WHERE orig = ?1 AND ${resolves('short')} AND ${NOT_EXPIRED}`)
-    .bind(url)
+  // Random path: a URL keeps its dictionary word. Everyone who shortens it shares that link, so
+  // extend it if it would expire sooner than asked. SQLite's max() is NULL if either side is,
+  // and NULL means "never", so this can't shorten it.
+  const word = await db
+    .prepare(
+      `UPDATE urls SET expires_at = max(expires_at, ?2) WHERE rowid = (
+        SELECT rowid FROM urls WHERE orig = ?1 AND ${resolves('short')} AND ${NOT_EXPIRED}
+          AND short IN (SELECT word FROM dict) ORDER BY expires_at IS NULL DESC, expires_at DESC LIMIT 1
+      ) RETURNING short`,
+    )
+    .bind(url, expiresAt)
     .first<{ short: string }>()
+  // Any other key (a custom keyword, a random string) is its maker's own and keeps its expiry, so
+  // reuse one only if it covers the time asked for, give or take 10%: a keyword made moments ago
+  // should count. For "never" ?2 is NULL, which only a link without expiry meets.
+  const dup = word ?? (await db
+    .prepare(
+      `SELECT short FROM urls WHERE orig = ?1 AND ${resolves('short')} AND (
+        expires_at IS NULL OR julianday(expires_at) - julianday('now') >= 0.9 * (julianday(?2) - julianday('now'))
+      ) ORDER BY expires_at IS NULL, expires_at LIMIT 1`,
+    )
+    .bind(url, expiresAt)
+    .first<{ short: string }>())
   if (dup !== null) return keyed('Existing record found!', dup.short)
 
   for (let attempt = 0; attempt < 5; attempt++) {

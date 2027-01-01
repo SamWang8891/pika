@@ -202,7 +202,7 @@ alphanumeric key instead. How it's allocated, server-side:
   two concurrent requests can never get the same key.
 - After **10 collisions in a row** the length grows by one character and it tries again.
 - Random-string mode always mints a fresh key: shortening the same URL twice gives two different links
-  (unlike dictionary mode, which returns the existing one).
+  (unlike dictionary mode, which keeps the URL's word and extends it if it would expire sooner than you asked).
 
 The same thing over the API — `random_string: true` on `create_record`:
 
