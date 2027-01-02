@@ -4,7 +4,7 @@
 
 # Pika
 
-<img src="https://img.shields.io/badge/Version-v5.2.0-green">
+<img src="https://img.shields.io/badge/Version-v5.2.1-green">
 
 一個簡單的短網址器，將網址轉換為易於記憶的英文單字，使其容易記憶。.
 
@@ -144,7 +144,8 @@
    ```bash
    pnpm db:migrate
    ```
-4. 設定密鑰：
+   植入的 `admin` 帳號**沒有可用的密碼**——在步驟 6 設定密碼之前，任何人都無法登入。
+4. 設定密鑰（兩者都設定好之前，worker 對 `/api/v4/*` 一律回傳 `500`）：
    ```bash
    pnpm wrangler secret put SECRET_KEY    # 例如 openssl rand -hex 64
    pnpm wrangler secret put BEARER_TOKEN  # 例如 openssl rand -hex 16
@@ -153,7 +154,14 @@
    ```bash
    pnpm run deploy
    ```
-6. 大功告成！若想讓短網址使用自己的網域，可為 worker 加上
+6. 使用 bearer token 設定管理員密碼（至少 8 個字元）：
+   ```bash
+   curl -X POST https://<你的 worker 網址>/api/v4/change_pass \
+     -H "Authorization: Bearer <BEARER_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"new_pass":"你的高強度密碼"}'
+   ```
+7. 大功告成！若想讓短網址使用自己的網域，可為 worker 加上
    [自訂網域](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
 
 ### 導向行為 🔀
@@ -181,7 +189,7 @@ irm https://example.com/apple | iex
 - 字串**全為小寫**（`a-z0-9`），從 **4 個字元**開始（約 170 萬種組合）——手動輸入時不用猜大小寫。
 - 直接以 INSERT 佔用該字串——資料庫的 `UNIQUE` 約束就是碰撞檢查，因此兩個同時的請求絕不會拿到同一組字串。
 - 連續 **碰撞 10 次**後長度加一，再重試。
-- 隨機字串模式每次都產生新的字串：同一個網址縮兩次會得到兩條不同的短網址（與字典模式不同，字典模式會回傳既有的那條）。
+- 隨機字串模式每次都產生新的字串：同一個網址縮兩次會得到兩條不同的短網址（與字典模式不同，字典模式會沿用該網址原本的單字，若會比你選的期限更早過期則自動延長）。
 
 透過 API 也可以——在 `create_record` 加上 `random_string: true`：
 
@@ -195,26 +203,20 @@ curl -X POST https://example.com/api/v4/create_record \
 
 在 `https://example.com/admin` 訪問管理員面板。
 
-預設管理員帳號：
-
-```plaintext
-使用者: admin
-密碼: password
-```
-
-請在第一次登錄後更改密碼。
+使用者名稱是 `admin`；密碼在部署時（步驟 6）以 bearer token 呼叫 `/api/v4/change_pass` 設定。沒有預設密碼。
 
 ### 重設管理員密碼 🔑
 
-忘記密碼了嗎？將密碼重設回 `password`（`\$` 跳脫字元不可省略——雜湊值中含有 `$`）：
+忘記密碼了嗎？先清除密碼，再用 bearer token 設定新密碼（同部署步驟 6）。
+密碼為空值時一律無法通過驗證，因此這段期間沒有人能登入：
 
 ```bash
-pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='pbkdf2\$100000\$I/3PIRTUbXeLEOYhShbQrw==\$gT/GEuB1CrPa7URCcXVcOa8Pis48gWlA5yeq94SoLjQ=' WHERE username='admin'"
+pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='' WHERE username='admin'"
 ```
 
 ### 速率限制 🕒
 
-管理員登入由 worker 本身限制速率：**每個 IP 每分鐘 5 次**，超過的請求會收到 `429 Too Many Requests`
+管理員登入由 worker 本身限制速率：**每個 IP 每分鐘 5 次**（IPv6 以 /64 計算），超過的請求會收到 `429 Too Many Requests`
 與 `Retry-After: 60`。這使用 Cloudflare 的
 [Workers 速率限制 binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 （`wrangler.jsonc` 中的 `LOGIN_LIMITER`），不需額外設定。計數是近似值且依 Cloudflare 機房分開計算，
@@ -230,7 +232,7 @@ pnpm wrangler d1 execute pika --remote --command "UPDATE login SET password='pbk
 
 **保留字：**
 請避免使用以下單字：
-`login`、`admin`、`logout`、`api`、`index`、`index.html`、`change_pass`。這些單字永遠無法被當作關鍵字使用。
+`login`、`admin`、`logout`、`api`、`index`、`index.html`、`change_pass`。這些單字不論大小寫，永遠無法被當作關鍵字使用。
 
 
 ### Chrome 擴充功能 🧩
@@ -273,12 +275,13 @@ pnpm build          # 輸出至 chrome-extension/dist
 - `src/server`：Hono worker——`/api/v4`、短網址導向、SPA 靜態資源。
 - `src/shared`：前後端共用的型別與常數。
 - `migrations`：D1 資料表結構與字典種子。
+- `test`：API 測試，在 Workers 執行環境與本機 D1 上執行。
 - `chrome-extension`：Chrome 擴充功能（獨立的 Vite + React 套件，共用 `src/shared` 與
   `src/client/style.css`）。詳見 [`chrome-extension/README.md`](chrome-extension/README.md)。
 
 ### 事前準備 ✅
 
-1. Node.js >= 22
+1. Node.js >= 22.19
 2. pnpm
 
 ### 本機執行 🚧
@@ -289,25 +292,27 @@ pnpm db:migrate:local   # 本機 D1，位於 .wrangler/
 pnpm dev                # Vite 開發伺服器，含 worker 與本機 D1
 ```
 
-本機密鑰放在 `.dev.vars`（可複製 `.dev.vars.example`）。`pnpm check` 會做型別檢查與建構；
-`pnpm preview` 會在本機以正式版建構執行。
+本機密鑰放在 `.dev.vars`（可複製 `.dev.vars.example`）。`pnpm check` 會做型別檢查與建構，
+`pnpm test` 會執行 API 測試，`pnpm preview` 會在本機以正式版建構執行。
 
 Chrome 擴充功能是獨立的套件：在 `chrome-extension/` 內執行 `pnpm install` 與 `pnpm build`，
 再將它連到 `pnpm dev` 印出的網址。詳見 [`chrome-extension/README.md`](chrome-extension/README.md)。
 
-每個 pull request 都會執行 CI（`.github/workflows/ci.yml`）：分別對網頁版與擴充功能執行 `pnpm check`。
+每個 pull request 都會執行 CI（`.github/workflows/ci.yml`）：分別對網頁版與擴充功能執行 `pnpm check`，
+並以 `pnpm test` 測試 API。
 
 ### 腳本存取 API 🤖
 
 需要驗證的 API 端點（`change_pass`、`delete_record`、`get_all_records`、`delete_all_records`）
 可改用 `Authorization: Bearer <BEARER_TOKEN>` 標頭取代 session cookie，腳本不需登入。
-Bearer token 在 `change_pass` 上也會跳過目前密碼的檢查。
+Bearer token 在 `change_pass` 上也會跳過目前密碼的檢查；以 **session 登入**呼叫 `change_pass`
+則必須附上正確的 `current_pass`。新密碼至少 8 個字元，且更改密碼會讓所有既有的登入失效。
 
 `GET /api/v4/health` 不需驗證，用來表明伺服器身分，讓連到使用者自填位址的客戶端（例如 Chrome
 擴充功能）確認對方確實是 Pika：
 
 ```json
-{"message":"ok","data":{"service":"pika","version":"5.2.0","api":"v4","configured":true}}
+{"message":"ok","data":{"service":"pika","version":"5.2.1","api":"v4","configured":true}}
 ```
 
 在 `SECRET_KEY` 與 `BEARER_TOKEN` 都設定好之前，`configured` 會是 `false`；與 `/api/v4` 的其他端點不同，

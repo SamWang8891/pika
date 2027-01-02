@@ -7,14 +7,21 @@ const ThemeContext = createContext<ThemeValue | null>(null);
 const OVERRIDE_KEY = 'pika-theme-override';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  // Only an explicit toggle counts as an override. v3 wrote `pika-theme` on every page
-  // load, so a value left there says nothing about what the user actually chose —
-  // dropping it is what lets system preference win again for existing visitors.
-  const [override, setOverride] = useState<string | null>(() => {
+// Only an explicit toggle counts as an override. v3 wrote `pika-theme` on every page
+// load, so a value left there says nothing about what the user actually chose —
+// dropping it is what lets system preference win again for existing visitors.
+// Storage access throws when the browser blocks site data; the theme then follows the OS.
+function readOverride(): string | null {
+  try {
     localStorage.removeItem('pika-theme');
     return localStorage.getItem(OVERRIDE_KEY);
-  });
+  } catch {
+    return null;
+  }
+}
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [override, setOverride] = useState<string | null>(readOverride);
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
 
   const dark = override ? override === 'dark' : systemDark;
@@ -34,7 +41,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const toggle = () => {
     const next = dark ? 'light' : 'dark';
-    localStorage.setItem(OVERRIDE_KEY, next);
+    try {
+      localStorage.setItem(OVERRIDE_KEY, next);
+    } catch { /* site data is blocked: the choice lasts until reload */ }
     setOverride(next);
   };
 

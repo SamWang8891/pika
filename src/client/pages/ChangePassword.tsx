@@ -14,18 +14,21 @@ export default function ChangePassword() {
   const toast = useToast();
 
   useEffect(() => {
+    let cancelled = false; // the user may leave before this answers
     (async () => {
       try {
         const res = await adminCheck();
+        if (cancelled) return;
         if (!res.ok) {
           navigate('/login');
           return;
         }
         setChecking(false);
       } catch {
-        navigate('/login');
+        if (!cancelled) navigate('/login');
       }
     })();
+    return () => { cancelled = true; };
   }, [navigate]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {

@@ -18,8 +18,9 @@ export default function Terms() {
       <h3>Your links are not guaranteed to last</h3>
       <ul>
         <li>
-          A link stops working at the expiry time you chose. Its keyword is then freed and may later point
-          to a different URL.
+          A link stops working at the expiry time you chose, or later if it uses a dictionary word and the
+          same URL is shortened again with a later expiry. Its keyword is then freed and may later point to
+          a different URL.
         </li>
         <li>
           Any link, including one set to never expire, may be removed, reset, or lost at any time without

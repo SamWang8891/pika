@@ -32,7 +32,8 @@ export async function runMenuItem(id: string, info: { pageUrl?: string; linkUrl?
   if (!url) return
   const backend = await loadBackend()
   if (!backend) {
-    chrome.action.openPopup().catch(() => {}) // the popup opens on "Connect to Pika"
+    // The popup opens on "Connect to Pika". (Chrome before 127 can't open it from here.)
+    chrome.action.openPopup?.().catch(() => {})
     return feedback(false, "Pika isn't connected to a server yet", 'Click the Pika icon to pick one.')
   }
   if (!(await hasAccess(backend))) {

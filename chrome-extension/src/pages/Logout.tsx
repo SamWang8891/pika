@@ -12,9 +12,10 @@ export default function Logout() {
     let cancelled = false;
     (async () => {
       try {
-        await api.logout();
+        const res = await api.logout();
         if (!cancelled) {
-          toast.success('Logged out');
+          if (res.ok) toast.success('Logged out');
+          else toast.error('Logout failed');
           navigate('/');
         }
       } catch {
